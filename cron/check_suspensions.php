@@ -84,6 +84,15 @@ $overdueStmt->execute([$today, $graceDays]);
 $markedOverdue = $overdueStmt->rowCount();
 $log("Marked $markedOverdue invoice(s) as overdue.");
 
+// A due date may be extended (including by the calendar-month billing policy).
+// Clear stale overdue status when the invoice is back inside its grace window.
+$reopenedStmt = $pdo->prepare("UPDATE platform_invoices
+    SET status='pending'
+    WHERE status='overdue' AND due_date >= DATE_SUB(?, INTERVAL ? DAY)
+      AND total_due > COALESCE(amount_paid,0)");
+$reopenedStmt->execute([$today, $graceDays]);
+$log("Reopened {$reopenedStmt->rowCount()} invoice(s) whose due dates are within the grace window.");
+
 // ── 2. Send warning emails (3 days before due) ────────────────────────────────
 $warningDate = date('Y-m-d', strtotime("+$warningDays days"));
 $warnStmt = $pdo->prepare("
@@ -149,10 +158,13 @@ $reactivateCandidates = $pdo->query("
     FROM tenants t
     LEFT JOIN users u ON u.id = t.admin_user_id
     WHERE t.status = 'suspended'
-      AND (t.suspended_reason LIKE '%auto-suspended%' OR t.suspended_reason LIKE '%Trial period ended%')
-      AND NOT EXISTS (
-          SELECT 1 FROM platform_invoices pi
-          WHERE pi.tenant_id = t.id AND pi.status IN ('pending','overdue')
+      AND (
+          (t.suspended_reason LIKE '%auto-suspended%' AND NOT EXISTS (
+              SELECT 1 FROM platform_invoices pi WHERE pi.tenant_id=t.id AND pi.status='overdue'
+          ))
+          OR (t.suspended_reason LIKE '%Trial period ended%' AND NOT EXISTS (
+              SELECT 1 FROM platform_invoices pi WHERE pi.tenant_id=t.id AND pi.status IN ('pending','overdue')
+          ))
       )
 ")->fetchAll(PDO::FETCH_ASSOC);
 
@@ -160,7 +172,7 @@ foreach ($reactivateCandidates as $t) {
     $pdo->prepare("
         UPDATE tenants SET status = 'active', suspended_at = NULL, suspended_reason = NULL WHERE id = ?
     ")->execute([$t['id']]);
-    $log("REACTIVATED tenant #{$t['id']} ({$t['company_name']}) — all invoices paid");
+    $log("REACTIVATED tenant #{$t['id']} ({$t['company_name']}) — no overdue platform invoices remain");
 
     if (!empty($t['admin_email'])) {
         $subject = "Your FortuNett account has been reactivated";
@@ -193,8 +205,8 @@ function buildSuspensionEmail(array $t,string $tenantUrl): string {
 }
 function buildReactivationEmail(array $t): string {
     return fortunettEmail('Your workspace is active again',
-        '<p>Hello <strong>'.fortunettEmailEscape($t['company_name']).'</strong>,</p><p>Your payment has been confirmed and your FortuNett platform account is active again. Your team can sign in and resume managing your network.</p><p>Thank you for using FortuNett Technologies.</p>',
-        ['category'=>'Payment confirmed','preheader'=>'Payment confirmed. Your team can access the workspace again.']);
+        '<p>Hello <strong>'.fortunettEmailEscape($t['company_name']).'</strong>,</p><p>Your FortuNett platform account is active again because no platform invoice is currently overdue. Your team can sign in and resume managing your network.</p><p>Please pay any pending invoices by their due dates to keep the workspace active.</p>',
+        ['category'=>'Account status','preheader'=>'Your workspace is active again.']);
 }
 function sendSystemEmail(string $to,string $subject,string $body): void {
     $result=sendEmail($to,$subject,$body);

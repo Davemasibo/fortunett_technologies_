@@ -33,7 +33,7 @@ if (!preg_match('/^\d{4}-(0[1-9]|1[0-2])$/D', $month)) {
 }
 
 $billingPeriod = $month . '-01';
-$dueDate       = date('Y-m-d', strtotime($billingPeriod . ' +15 days'));
+$dueDate       = date('Y-m-t', strtotime($billingPeriod));
 
 // Run the core billing logic inline (same as the cron)
 require_once __DIR__ . '/../../includes/db_master.php';

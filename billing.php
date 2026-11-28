@@ -78,7 +78,7 @@ $totalDue        = $serviceSubtotal;
 // Invoice number
 $invoiceDate   = date('Ymd');
 $invoiceNumber = 'INV-' . $orgSlug . '/' . $invoiceDate;
-$dueDate       = date('d M Y', strtotime('+14 days'));
+$dueDate       = date('d M Y', strtotime($currentMonthStart . ' +1 month -1 day'));
 $issueDate     = date('d M Y');
 
 // --- Bills come from platform_invoices, the same rows the super admin sees ---
@@ -1128,7 +1128,7 @@ function openInvoiceModal(bill) {
     if (bill.billing_period) {
         const d = new Date(bill.billing_period + 'T00:00:00');
         document.getElementById('invDate').textContent = d.toLocaleDateString('en-GB', {day:'2-digit',month:'short',year:'numeric'});
-        const due = new Date(d); due.setDate(due.getDate() + 14);
+        const due = new Date(d.getFullYear(), d.getMonth() + 1, 0);
         if (bill.due_date) due.setTime(new Date(bill.due_date + 'T00:00:00').getTime());
         document.getElementById('invDue').textContent = due.toLocaleDateString('en-GB', {day:'2-digit',month:'short',year:'numeric'});
 

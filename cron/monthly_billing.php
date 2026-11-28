@@ -25,7 +25,7 @@ require_once __DIR__ . '/../includes/platform_billing.php';
 // ── Configuration ─────────────────────────────────────────────────────────────
 $billingPeriod = date('Y-m-01');          // First day of current month
 $prevPeriod    = date('Y-m-01', strtotime('-1 month')); // Prior month for revenue calc
-$dueDate       = date('Y-m-d', strtotime($billingPeriod . ' +15 days'));
+$dueDate       = date('Y-m-t', strtotime($billingPeriod));
 $graceDays     = 5;                        // Days after due before marked overdue
 
 $log = function(string $msg) {

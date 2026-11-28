@@ -269,6 +269,21 @@ function ensureCurrentPlatformInvoice(PDO $pdo, int $tenantId, ?string $billingP
 
         // Never recalculate a settled or part-paid invoice — the amount owed is
         // fixed once money has been applied to it.
+        // Keep payment terms aligned even for part-paid invoices, whose charge
+        // snapshots below must remain frozen.
+        if ($existing && in_array($existing['status'], ['pending', 'overdue'], true)
+            && (float)($existing['total_due'] ?? 0) > (float)($existing['amount_paid'] ?? 0)) {
+            $calendarDueDate = date('Y-m-t', strtotime($periodStart));
+            $graceCutoff = date('Y-m-d', strtotime('-7 days'));
+            $calendarStatus = $calendarDueDate < $graceCutoff ? 'overdue' : 'pending';
+            if (($existing['due_date'] ?? '') !== $calendarDueDate || $existing['status'] !== $calendarStatus) {
+                $pdo->prepare("UPDATE platform_invoices SET due_date=?,status=? WHERE id=? AND status IN ('pending','overdue')")
+                    ->execute([$calendarDueDate, $calendarStatus, $existing['id']]);
+                $find->execute([$tenantId, $periodStart]);
+                $existing = $find->fetch(PDO::FETCH_ASSOC);
+            }
+        }
+
         $emptyTrialInvoice = $existing && (float)$existing['total_due'] === 0.0 && (float)($existing['amount_paid'] ?? 0) === 0.0;
         if ($existing && !$emptyTrialInvoice && (!in_array($existing['status'], ['pending', 'overdue'], true) || (float)($existing['amount_paid'] ?? 0) > 0)) {
             $pdo->commit();
@@ -340,24 +355,26 @@ function ensureCurrentPlatformInvoice(PDO $pdo, int $tenantId, ?string $billingP
         // them explicitly is rejected (or silently ignored, which is worse: the
         // invoice then shows a figure nobody intended). Only the inputs are set.
         $invoiceNumber = 'INV-' . date('Y-m', strtotime($periodStart)) . '-' . $tenantId;
-        $dueDate       = ($r['tenant_status'] ?? '') === 'trial'
-            ? date('Y-m-d', strtotime('+14 days'))
-            : date('Y-m-d', strtotime($periodStart . ' +14 days'));
+        // All platform invoices share a calendar-month deadline. Trial access
+        // is still governed separately by trial_ends_at in check_suspensions.
+        $dueDate = date('Y-m-t', strtotime($periodStart));
+        $overdueAfter = date('Y-m-d', strtotime('-7 days'));
+        $invoiceStatus = $dueDate < $overdueAfter ? 'overdue' : 'pending';
 
         if ($existing) {
             $pdo->prepare("
                 UPDATE platform_invoices
                 SET pppoe_user_count = ?, pppoe_fee_per_user = ?,
                     hotspot_collections = ?, hotspot_commission_rate = ?,
-                    base_fee = ?, router_count = ?, router_fee_per_router = ?, plan_id = ?, sms_message_count = ?, sms_units = ?, sms_amount = ?, sms_rate = ?, status = ?
+                    base_fee = ?, router_count = ?, router_fee_per_router = ?, plan_id = ?, sms_message_count = ?, sms_units = ?, sms_amount = ?, sms_rate = ?, due_date = ?, status = ?
                 WHERE id = ? AND (status IN ('pending', 'overdue') OR total_due=0) AND COALESCE(amount_paid, 0) = 0
             ")->execute([
                 $pppoeCount, $r['pppoe_fee'],
                 $hotspotCollections, $r['hotspot_rate'],
                 $r['base_fee'], $routerBase['router_count'], $routerBase['router_fee_per_router'], $r['plan_id'],
                 $sms['messages'],$sms['units'],$sms['amount'],$smsInvoiceRate,
-                $invoiceTotal > 0
-                    ? ($existing['status'] === 'overdue' ? 'overdue' : 'pending') : 'paid',
+                $dueDate,
+                $invoiceTotal > 0 ? $invoiceStatus : 'paid',
                 $existing['id'],
             ]);
         } else {
