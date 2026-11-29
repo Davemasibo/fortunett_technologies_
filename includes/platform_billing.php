@@ -296,7 +296,7 @@ function ensureCurrentPlatformInvoice(PDO $pdo, int $tenantId, ?string $billingP
             $find->execute([$tenantId,$periodStart]);$invoice=$find->fetch(PDO::FETCH_ASSOC);
             $pdo->commit();return $invoice;
         }
-        repriceCurrentPlatformSmsUsage($pdo, $tenantId);
+        repriceCurrentPlatformSmsUsage($pdo, $tenantId, $periodStart);
 
         // Plan rates
         $rate = $pdo->prepare("

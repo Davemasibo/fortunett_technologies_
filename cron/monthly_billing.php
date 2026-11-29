@@ -10,6 +10,7 @@
  * Creates a platform_invoice row for each tenant and
  * sends an invoice notification email to the admin.
  *
+ * Closes the previous calendar month's invoice after that period has ended.
  * Run via cron on the 1st of each month, e.g.:
  *   0 6 1 * * php /var/www/html/cron/monthly_billing.php >> /var/log/fortunett_billing.log 2>&1
  */
@@ -23,19 +24,21 @@ require_once __DIR__.'/../includes/email_helper.php';
 require_once __DIR__ . '/../includes/platform_billing.php';
 
 // ── Configuration ─────────────────────────────────────────────────────────────
-$billingPeriod = date('Y-m-01');          // First day of current month
-$prevPeriod    = date('Y-m-01', strtotime('-1 month')); // Prior month for revenue calc
-$dueDate       = date('Y-m-t', strtotime($billingPeriod));
-$graceDays     = 5;                        // Days after due before marked overdue
+$closedPeriod = date('Y-m-01', strtotime('first day of last month'));
+$currentPeriod = date('Y-m-01');
+$periodRuns = [
+    ['period' => $closedPeriod, 'final' => true],
+    ['period' => $currentPeriod, 'final' => false],
+];
 
 $log = function(string $msg) {
     echo '[' . date('Y-m-d H:i:s') . '] ' . $msg . PHP_EOL;
 };
 
-$log("=== Monthly Billing Run: $billingPeriod ===");
+$log("=== Month-End Invoice Finalization: $closedPeriod; current period: $currentPeriod ===");
 
 // ── Fetch active/trial tenants with their plan rates ─────────────────────────
-$tenants = $pdo->query("
+$tenantStmt = $pdo->prepare("
     SELECT
         t.id,
         t.company_name,
@@ -51,73 +54,91 @@ $tenants = $pdo->query("
     LEFT JOIN platform_subscription_plans p ON p.id = t.subscription_plan_id
     LEFT JOIN users u ON u.id = t.admin_user_id
     WHERE t.status IN ('active', 'trial')
-")->fetchAll(PDO::FETCH_ASSOC);
+       OR EXISTS (
+           SELECT 1 FROM platform_invoices pi
+           WHERE pi.tenant_id=t.id AND pi.billing_period IN (?,?)
+             AND pi.status IN ('pending','overdue')
+             AND pi.total_due > COALESCE(pi.amount_paid,0)
+       )
+");
+$tenantStmt->execute([$closedPeriod, $currentPeriod]);
+$tenants = $tenantStmt->fetchAll(PDO::FETCH_ASSOC);
 
-$log("Found " . count($tenants) . " active/trial tenants.");
+$log("Found " . count($tenants) . " active/trial tenants and tenants with open invoices to finalize.");
 
 $generated = 0;
 $skipped   = 0;
 $errors    = 0;
 
-foreach ($tenants as $tenant) {
-    $tenantId = (int)$tenant['id'];
+foreach ($periodRuns as $periodRun) {
+    $billingPeriod = $periodRun['period'];
+    $isFinalPeriod = $periodRun['final'];
+    $log(($isFinalPeriod ? 'Finalizing closed period ' : 'Preparing current period ') . $billingPeriod);
 
-    try {
-        $exists = $pdo->prepare('SELECT id FROM platform_invoices WHERE tenant_id=? AND billing_period=?');
-        $exists->execute([$tenantId, $billingPeriod]);
-        $alreadyExists = (bool)$exists->fetchColumn();
-        $invoice = ensureCurrentPlatformInvoice($pdo, $tenantId);
-        if (!$invoice || (float)$invoice['total_due'] <= 0) {
-            $log("SKIP tenant #{$tenantId} - no billable collections");
-            $skipped++;
-            continue;
+    foreach ($tenants as $tenant) {
+        $tenantId = (int)$tenant['id'];
+        try {
+            $exists = $pdo->prepare('SELECT id FROM platform_invoices WHERE tenant_id=? AND billing_period=? LIMIT 1');
+            $exists->execute([$tenantId, $billingPeriod]);
+            $alreadyExists = (bool)$exists->fetchColumn();
+            if (!in_array($tenant['status'], ['active', 'trial'], true) && !$alreadyExists) {
+                continue;
+            }
+
+            $invoice = ensureCurrentPlatformInvoice($pdo, $tenantId, $billingPeriod);
+            if (!$invoice || (float)$invoice['total_due'] <= 0) {
+                $log("SKIP tenant #{$tenantId} - no billable collections for $billingPeriod");
+                $skipped++;
+                continue;
+            }
+
+            $invoiceNumber = $invoice['invoice_number'];
+            $pppoeCount = (int)$invoice['pppoe_user_count'];
+            $hotspotCollections = (float)$invoice['hotspot_collections'];
+            $tenant['base_fee'] = (float)$invoice['base_fee'];
+            $tenant['sms_units'] = (int)$invoice['sms_units'];
+            $tenant['sms_amount'] = (float)$invoice['sms_amount'];
+            $tenant['router_count'] = (int)($invoice['router_count'] ?? 0);
+            $tenant['router_fee_per_router'] = (float)($invoice['router_fee_per_router'] ?? 0);
+            $tenant['pppoe_fee'] = (float)$invoice['pppoe_fee_per_user'];
+            $tenant['commission_rate'] = (float)$invoice['hotspot_commission_rate'];
+            $totalDue = (float)$invoice['total_due'];
+
+            $generated++;
+            $log(($isFinalPeriod ? 'FINALIZED ' : 'GENERATED ') . "$invoiceNumber | {$tenant['company_name']} | PPPoE: $pppoeCount users | Hotspot: KSH " . number_format($hotspotCollections, 2) . " | Total: KSH " . number_format($totalDue, 2));
+
+            $shouldNotify = $isFinalPeriod
+                ? (in_array($invoice['status'], ['pending', 'overdue'], true) && (float)$invoice['total_due'] > (float)($invoice['amount_paid'] ?? 0))
+                : !$alreadyExists;
+            if (!empty($tenant['admin_email']) && $shouldNotify) {
+                $subject = ($isFinalPeriod ? 'Final invoice ' : 'Invoice ') . "$invoiceNumber — Platform Fee for " . date('F Y', strtotime($billingPeriod));
+                $sentBefore = $pdo->prepare("SELECT 1 FROM email_outbox WHERE tenant_id=? AND subject=? AND status='sent' LIMIT 1");
+                $sentBefore->execute([$tenantId, $subject]);
+                if (!$sentBefore->fetchColumn()) {
+                    sendInvoiceEmail($pdo, $tenant, $invoiceNumber, $billingPeriod, $invoice['due_date'], $pppoeCount, $tenant['pppoe_fee'], $hotspotCollections, $tenant['commission_rate'], $tenant['base_fee'], $totalDue, $log, $isFinalPeriod);
+                } else {
+                    $log("Invoice notice already recorded for tenant #{$tenantId}, period $billingPeriod");
+                }
+            }
+        } catch (Throwable $e) {
+            $errors++;
+            $log("ERROR tenant #{$tenantId}, period $billingPeriod: " . $e->getMessage());
+            error_log("monthly_billing.php tenant $tenantId period $billingPeriod: " . $e->getMessage());
         }
-        // Page views and cron share one calculation and one invoice.
-        // Only notify for invoices created by this run, not every cron replay.
-        if ($alreadyExists) {
-            $skipped++;
-            continue;
-        }
-        $invoiceNumber = $invoice['invoice_number'];
-        $dueDate = $invoice['due_date'];
-        $pppoeCount = (int)$invoice['pppoe_user_count'];
-        $hotspotCollections = (float)$invoice['hotspot_collections'];
-        $tenant['base_fee'] = (float)$invoice['base_fee'];
-        $tenant['sms_units'] = (int)$invoice['sms_units'];
-        $tenant['sms_amount'] = (float)$invoice['sms_amount'];
-        $tenant['router_count']=(int)($invoice['router_count']??0);
-        $tenant['router_fee_per_router']=(float)($invoice['router_fee_per_router']??0);
-        $tenant['pppoe_fee'] = (float)$invoice['pppoe_fee_per_user'];
-        $tenant['commission_rate'] = (float)$invoice['hotspot_commission_rate'];
-        $totalDue = (float)$invoice['total_due'];
-
-        $generated++;
-        $log("GENERATED $invoiceNumber — {$tenant['company_name']} | PPPoE: $pppoeCount users | Hotspot: KSH " . number_format($hotspotCollections,2) . " | Total: KSH " . number_format($totalDue,2));
-
-        // ── Send invoice notification email ───────────────────────────────────
-        if (!empty($tenant['admin_email'])) {
-            sendInvoiceEmail($pdo, $tenant, $invoiceNumber, $billingPeriod, $dueDate, $pppoeCount, $tenant['pppoe_fee'], $hotspotCollections, $tenant['commission_rate'], $tenant['base_fee'], $totalDue, $log);
-        }
-
-    } catch (Throwable $e) {
-        $errors++;
-        $log("ERROR tenant #{$tenantId}: " . $e->getMessage());
-        error_log("monthly_billing.php tenant $tenantId: " . $e->getMessage());
     }
 }
-
 $log("=== Done: $generated generated, $skipped skipped, $errors errors ===");
 
 // ─────────────────────────────────────────────────────────────────────────────
 
-function sendInvoiceEmail(PDO $pdo, array $tenant, string $invoiceNumber, string $billingPeriod, string $dueDate, int $pppoeCount, float $pppoeRate, float $hotspotCollections, float $commissionRate, float $baseFee, float $totalDue, callable $log): void
+function sendInvoiceEmail(PDO $pdo, array $tenant, string $invoiceNumber, string $billingPeriod, string $dueDate, int $pppoeCount, float $pppoeRate, float $hotspotCollections, float $commissionRate, float $baseFee, float $totalDue, callable $log, bool $final = false): void
 {
     $tenantUrl   = "https://{$tenant['subdomain']}.fortunetttech.site";
     $billingPage = $tenantUrl . '/billing.php';
     $periodLabel = date('F Y', strtotime($billingPeriod));
     $dueDateFmt  = date('d M Y', strtotime($dueDate));
 
-    $subject = "Invoice $invoiceNumber — Platform Fee for $periodLabel";
+    $subject = ($final ? 'Final invoice ' : 'Invoice ') . "$invoiceNumber — Platform Fee for $periodLabel";
 
     $pppoeSubtotal     = round($pppoeCount * $pppoeRate, 2);
     $hotspotCommission = round($hotspotCollections * $commissionRate, 2);
@@ -127,7 +148,7 @@ function sendInvoiceEmail(PDO $pdo, array $tenant, string $invoiceNumber, string
     if ($baseFee>0) $rows['Monthly router fee']=($tenant['router_count'] ?? 0).' routers x KSH '.number_format($tenant['router_fee_per_router'] ?? 0,2).' = KSH '.number_format($baseFee,2);
     $rows['Platform SMS']=($tenant['sms_units'] ?? 0).' units = KSH '.number_format($tenant['sms_amount'] ?? 0,2);
     $rows['Total due']='KSH '.number_format($totalDue,2); $rows['Due date']=$dueDateFmt;
-    $body=fortunettEmail('Your monthly invoice is ready',
+    $body=fortunettEmail($final ? 'Your final monthly invoice is ready' : 'Your monthly invoice is ready',
         '<p>Hello <strong>'.fortunettEmailEscape($tenant['admin_username']).'</strong>,</p><p>Review your platform invoice and pay by the due date to keep your workspace active.</p>'
         .fortunettEmailSummary($rows)
         .'<p style="font-size:13px;color:#64748b;">Pay via M-Pesa Paybill <strong>400200</strong>, account <strong>'.fortunettEmailEscape($invoiceNumber).'</strong>.</p>',

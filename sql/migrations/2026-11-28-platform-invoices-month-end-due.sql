@@ -20,5 +20,5 @@ WHERE t.status = 'suspended'
   AND t.suspended_reason LIKE '%Overdue platform invoice%'
   AND NOT EXISTS (
       SELECT 1 FROM platform_invoices pi
-      WHERE pi.tenant_id = t.id AND pi.status = 'overdue'
+      WHERE pi.tenant_id = t.id AND pi.status IN ('pending','overdue')
   );

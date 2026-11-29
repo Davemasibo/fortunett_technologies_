@@ -52,7 +52,7 @@ $tenantsToReactivate = (int)$pdo->query("SELECT COUNT(*) FROM tenants t
                     END
                     ELSE pi.status
                 END
-            )='overdue'
+            ) IN ('pending','overdue')
       )")->fetchColumn();
 
 echo "Invoices with due dates to align: $invoiceDueChanges" . PHP_EOL;
@@ -101,7 +101,7 @@ try {
           AND t.suspended_reason LIKE '%Overdue platform invoice%'
           AND NOT EXISTS (
               SELECT 1 FROM platform_invoices pi
-              WHERE pi.tenant_id=t.id AND pi.status='overdue'
+              WHERE pi.tenant_id=t.id AND pi.status IN ('pending','overdue')
           )");
     $badDueDates = (int)$pdo->query("SELECT COUNT(*) FROM platform_invoices
         WHERE due_date IS NULL OR due_date <> LAST_DAY(billing_period)")->fetchColumn();

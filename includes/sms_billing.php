@@ -59,7 +59,9 @@ function finishPlatformSmsUsage(PDO $pdo, int $id, array $result, string $phone,
 }
 
 /** Current unpaid usage follows its recorded package's configured SMS rate. */
-function repriceCurrentPlatformSmsUsage(PDO $pdo, int $tenant): void {
+function repriceCurrentPlatformSmsUsage(PDO $pdo, int $tenant, ?string $period = null): void {
+    $period ??= date('Y-m-01');
+    $nextPeriod = date('Y-m-01', strtotime($period . ' +1 month'));
     $pdo->prepare("UPDATE platform_sms_usage u
         JOIN platform_subscription_plans p ON p.id=u.plan_id
         LEFT JOIN platform_invoices i ON i.id=u.invoice_id AND i.tenant_id=u.tenant_id
@@ -67,7 +69,7 @@ function repriceCurrentPlatformSmsUsage(PDO $pdo, int $tenant): void {
         WHERE u.tenant_id=? AND u.status='accepted' AND u.created_at>=? AND u.created_at<?
           AND (u.invoice_id IS NULL OR ((i.status IN ('pending','overdue') OR i.total_due=0)
             AND COALESCE(i.amount_paid,0)=0 AND i.billing_period=?))")
-        ->execute([$tenant,date('Y-m-01'),date('Y-m-01',strtotime('first day of next month')),date('Y-m-01')]);
+        ->execute([$tenant,$period,$nextPeriod,$period]);
 }
 
 function platformSmsMonthUsage(PDO $pdo, int $tenant, string $period, ?int $invoiceId = null): array {
