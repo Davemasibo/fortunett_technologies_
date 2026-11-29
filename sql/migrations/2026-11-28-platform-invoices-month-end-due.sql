@@ -14,8 +14,8 @@ WHERE status IN ('pending', 'overdue')
 
 -- Reopen accounts suspended solely for an invoice that is no longer overdue.
 -- Keep trial-expiry suspensions and all other suspension reasons untouched.
-UPDATE tenants t
-SET t.status = 'active', t.suspended_at = NULL, t.suspended_reason = NULL
+UPDATE tenants AS t
+SET status = 'active', suspended_at = NULL, suspended_reason = NULL
 WHERE t.status = 'suspended'
   AND t.suspended_reason LIKE '%Overdue platform invoice%'
   AND NOT EXISTS (
