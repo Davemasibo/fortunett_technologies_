@@ -121,7 +121,7 @@ function autoProvisionClient(PDO $pdo, int $clientId, int $tenantId, int $router
         );
 
         if (!$api->isReachable(4)) {
-            return ['success' => false, 'message' => 'Router not reachable: ' . $router['ip_address']];
+            return ['success' => false, 'message' => 'Router not reachable at ' . $connectIp . ':' . (int)($router['api_port'] ?: 8728)];
         }
 
         $api->connect();

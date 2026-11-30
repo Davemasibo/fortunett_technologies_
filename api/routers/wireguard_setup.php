@@ -138,8 +138,10 @@ try {
     // Watchdog — a peer caches its resolved endpoint, so a WAN IP change or an ISP
     // reconnect can silently stop the handshake with the interface still showing
     // "running". Ping the VPS over the tunnel every 2 minutes and re-arm on failure.
-    $wgWatch = ':local ok [/ping ' . $vpsVpnIp . ' count=3 interval=200ms]; '
-             . ':if ($ok=0) do={'
+    // RouterOS expands local variables in the quoted scheduler on-event during
+    // creation. Test the ping result inline so the saved script cannot degrade
+    // into `:if (=0)` and stop re-arming the tunnel.
+    $wgWatch = ':if ([/ping ' . $vpsVpnIp . ' count=3 interval=200ms]=0) do={'
              . ':log warning \\"[Fortunett] WireGuard unreachable - re-arming tunnel\\"; '
              . ':do {/interface/wireguard set [find name=\\"wg-fortunett\\"] disabled=yes} on-error={}; '
              . ':delay 2s; '

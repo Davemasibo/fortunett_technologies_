@@ -254,8 +254,10 @@ try {
             // over the tunnel every 2 minutes and, after two consecutive failures,
             // re-arms the interface and re-pins the endpoint, which forces a new
             // handshake. Costs nothing when the tunnel is healthy.
-            $wgWatch  = ':local ok [/ping ' . $vpsVpnIp . ' count=3 interval=200ms];';
-            $wgWatch .= ':if ($ok=0) do={';
+            // Avoid a local `$ok` variable here: RouterOS expands variables in
+            // the quoted `on-event` value while the scheduler is created, which
+            // can persist this as `:if (=0)` and silently disable recovery.
+            $wgWatch  = ':if ([/ping ' . $vpsVpnIp . ' count=3 interval=200ms]=0) do={';
             $wgWatch .=   ':log warning \\"[Fortunett] WireGuard unreachable - re-arming tunnel\\";';
             $wgWatch .=   ':do {/interface/wireguard set [find name=\\"wg-fortunett\\"] disabled=yes} on-error={};';
             $wgWatch .=   ':delay 2s;';
