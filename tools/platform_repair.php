@@ -82,6 +82,7 @@ $jobs = [
     ['enforce_sessions',    '* * * * *',    'fortunett_enforce'],
     ['check_router_status', '*/5 * * * *',  'fortunett_router_status'],
     ['monitor_wireguard',   '* * * * *',    'fortunett_wireguard_monitor'],
+    ['repair_wireguard_watchdogs', '*/5 * * * *', 'fortunett_wg_watchdog_repair'],
     ['sync_hotspot_pages',  '30 * * * *',   'fortunett_portal_sync'],
     ['check_suspensions',   '0 8 * * *',    'fortunett_suspensions'],
     ['monthly_billing',     '0 6 1 * *',    'fortunett_billing'],
