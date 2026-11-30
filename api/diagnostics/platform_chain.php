@@ -259,6 +259,7 @@ $jobs = [
     ['check_expiry',      'Expiry enforcement',   900,   '*/15 * * * *', 'Expired customers stay online indefinitely; the sweep that cuts live sessions lives here.'],
     ['enforce_sessions',  'Session enforcement', 60, '* * * * *', 'Expired hotspot sessions must be disconnected without grace.'],
     ['check_router_status', 'Router status',      300,   '*/5 * * * *',  'Router online/offline state goes stale, and provisioning picks the first ACTIVE router.'],
+    ['monitor_wireguard', 'WireGuard fleet monitor', 60, '* * * * *', 'Handshake age, API reachability, bounded reconnect probes, and multi-tenant outage alerts stop updating.'],
     ['sync_hotspot_pages', 'Captive portal sync', 3600,  '30 * * * *',   'Login-page and package changes never reach reachable routers.'],
     ['check_suspensions', 'Tenant suspensions',   86400, '0 8 * * *',    'Overdue tenants are never suspended and paid-up ones are never reactivated.'],
     ['monthly_billing',   'Monthly billing',      0,     '0 6 1 * *',    'No platform invoices are generated, so nothing is ever billed.'],
