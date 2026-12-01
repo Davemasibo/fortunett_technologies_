@@ -8,6 +8,14 @@ function collectionInvoiceBalances(PDO $pdo, int $tenantId, bool $lock=false): a
     $st->execute([$tenantId]);return $st->fetchAll(PDO::FETCH_ASSOC);
 }
 
+/** Past-due invoices hold payouts; a not-yet-due current invoice does not. */
+function collectionOverdueInvoiceBalances(PDO $pdo,int $tenantId,bool $lock=false): array {
+    $st=$pdo->prepare("SELECT * FROM platform_invoices WHERE tenant_id=?
+        AND (status='overdue' OR (status='pending' AND due_date<CURDATE()))
+        AND total_due > COALESCE(amount_paid,0) ORDER BY due_date,billing_period,id".($lock?' FOR UPDATE':''));
+    $st->execute([$tenantId]);return $st->fetchAll(PDO::FETCH_ASSOC);
+}
+
 function collectionInvoiceOutstanding(array $rows): int {
     return array_sum(array_map(fn($r)=>max(0,disbursementMoney((string)$r['total_due'])-disbursementMoney((string)($r['amount_paid']??'0'))),$rows));
 }
@@ -15,8 +23,8 @@ function collectionInvoiceOutstanding(array $rows): int {
 function collectionInvoiceRevision(array $rows): string { return hash('sha256',json_encode($rows)); }
 
 function assertCollectionInvoicesSettled(PDO $pdo,int $tenantId,bool $lock=false): void {
-    $due=collectionInvoiceOutstanding(collectionInvoiceBalances($pdo,$tenantId,$lock));
-    if($due>0) throw new InvalidArgumentException('Settle outstanding invoices of KES '.number_format($due/100,2).' from collections before making a payout.');
+    $due=collectionInvoiceOutstanding(collectionOverdueInvoiceBalances($pdo,$tenantId,$lock));
+    if($due>0) throw new InvalidArgumentException('Settle past-due invoices of KES '.number_format($due/100,2).' from collections before making a payout.');
 }
 
 /** Settle exactly one reviewed invoice from collections in an atomic commit. */

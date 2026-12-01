@@ -16,7 +16,7 @@ $nowLocal = (new DateTimeImmutable('now', new DateTimeZone('Africa/Nairobi')))->
 $form = array_merge(['cutoff_date'=>$nowLocal, 'disbursed_at'=>$nowLocal, 'cash_amount'=>'', 'payout_amount'=>'',
     'fees_amount'=>'0', 'platform_cost'=>'0', 'reference'=>'', 'notes'=>''], $_POST);
 $error = ''; $success = ''; $schemaReady = false; $rows = []; $history = []; $gross = 0;
-$collectionInvoices=[];$invoiceOutstanding=0;
+$collectionInvoices=[];$invoiceOutstanding=0;$overdueOutstanding=0;
 $cutoff = disbursementDate($nowLocal, 'Collections through');
 try {
     ensureDisbursementSchema($pdo);
@@ -64,6 +64,7 @@ if ($schemaReady) {
         $gross = array_sum(array_map(fn($r) => disbursementMoney((string)$r['amount']), $rows)) / 100;
         $collectionInvoices=collectionInvoiceBalances($pdo,$tenantId);
         $invoiceOutstanding=collectionInvoiceOutstanding($collectionInvoices);
+        $overdueOutstanding=collectionInvoiceOutstanding(collectionOverdueInvoiceBalances($pdo,$tenantId));
         $st = $pdo->prepare("SELECT d.*, EXISTS(SELECT 1 FROM platform_invoices pi WHERE pi.tenant_id=d.tenant_id AND pi.payment_method='collections_offset' AND pi.transaction_ref=d.reference) AS is_invoice_offset FROM tenant_disbursements d WHERE d.tenant_id = ? ORDER BY d.disbursed_at DESC, d.id DESC LIMIT 100");
         $st->execute([$tenantId]);
         $history = $st->fetchAll(PDO::FETCH_ASSOC);

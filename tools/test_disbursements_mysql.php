@@ -14,7 +14,7 @@ $checks = 0;
 function checkDisbursement($ok, $message) { global $checks; if (!$ok) throw new RuntimeException($message); $checks++; echo "PASS $message\n"; }
 function rejectDisbursement(callable $fn) { try { $fn(); return false; } catch (InvalidArgumentException $e) { return true; } }
 try {
-    $pdo->exec('CREATE TABLE tenants(id INT PRIMARY KEY) ENGINE=InnoDB');
+    $pdo->exec('CREATE TABLE tenants(id INT PRIMARY KEY, subscription_ends_at DATETIME NULL) ENGINE=InnoDB');
     $pdo->exec("CREATE TABLE payments(id INT PRIMARY KEY, tenant_id INT, amount DECIMAL(12,2), collection_type VARCHAR(20), status VARCHAR(20), payment_date DATETIME, created_at DATETIME, released_at DATETIME NULL, release_note VARCHAR(255)) ENGINE=InnoDB");
     $pdo->exec("CREATE TABLE isp_payout_queue(id INT PRIMARY KEY, tenant_id INT, payment_id INT, status VARCHAR(20), processed_at DATETIME NULL, notes TEXT) ENGINE=InnoDB");
     // Reproduce the earliest deployed schema: no platform-cost column and only
@@ -179,32 +179,37 @@ try {
     $edit['revision']=financialRevision($pdo->query('SELECT * FROM platform_invoices WHERE id=10')->fetch(PDO::FETCH_ASSOC));
     checkDisbursement(rejectDisbursement(fn()=>correctFinancialRecord($pdo,'invoice',10,9,$edit)),'separate paid invoice amount cannot be overwritten');
     require_once __DIR__.'/../includes/invoice_collections.php';
-    $pdo->exec("INSERT INTO platform_invoices(id,tenant_id,invoice_number,base_fee,total_due,status,amount_paid) VALUES(20,1,'PART-PAID',40,DEFAULT,'pending',10),(21,1,'UNPAID',20,DEFAULT,'pending',0)");
+    $pdo->exec("INSERT INTO platform_invoices(id,tenant_id,invoice_number,base_fee,total_due,status,amount_paid,due_date) VALUES(20,1,'PART-PAID',40,DEFAULT,'pending',10,'2027-01-31'),(21,1,'UNPAID',20,DEFAULT,'pending',0,'2027-01-31')");
     $open=collectionInvoiceBalances($pdo,1);
     checkDisbursement(collectionInvoiceOutstanding($open)===5000,'invoice-first review deducts only unpaid balances');
     $eligible=disbursementPayments($pdo,1,'2026-09-30 23:59:59');
-    $bulk=['cutoff'=>'2026-09-30 23:59:59','expected_gross'=>'102.48','expected_count'=>count($eligible),'invoice_revision'=>collectionInvoiceRevision($open)];
-    checkDisbursement(rejectDisbursement(fn()=>settleCollectionInvoices($pdo,1,9,array_merge($bulk,['invoice_revision'=>'stale']))),'changed invoice preview rejected before deduction');
-    checkDisbursement(settleCollectionInvoices($pdo,1,9,$bulk)===2,'all unpaid invoices settled in one transaction');
-    checkDisbursement(collectionInvoiceBalances($pdo,1)===[],'settling invoices unlocks payouts');
+    $review=['cutoff'=>'2026-09-30 23:59:59','expected_gross'=>'102.48','expected_count'=>count($eligible),'invoice_revision'=>collectionInvoiceRevision($open),'invoice_id'=>20];
+    checkDisbursement(rejectDisbursement(fn()=>settleCollectionInvoices($pdo,1,9,array_merge($review,['invoice_revision'=>'stale']))),'changed invoice preview rejected before deduction');
+    checkDisbursement(settleCollectionInvoices($pdo,1,9,$review)===1,'exactly one selected invoice is settled');
+    checkDisbursement(count(collectionInvoiceBalances($pdo,1))===1,'other current invoice remains outstanding');
     checkDisbursement((float)$pdo->query("SELECT fees_amount FROM tenant_disbursements WHERE reference='COLLECTIONS-INVOICE-20'")->fetchColumn()===30.0,'part-payment is not deducted a second time');
     checkDisbursement((float)$pdo->query('SELECT amount_paid FROM platform_invoices WHERE id=20')->fetchColumn()===40.0,'invoice records full paid balance after offset');
-    $balanceQuery->execute([1]);checkDisbursement((float)$balanceQuery->fetchColumn()===52.48,'only post-invoice balance remains available for payout');
-    checkDisbursement(rejectDisbursement(fn()=>settleCollectionInvoices($pdo,1,9,$bulk)),'invoice batch cannot be deducted twice');
+    $balanceQuery->execute([1]);checkDisbursement((float)$balanceQuery->fetchColumn()===72.48,'one invoice deduction leaves remaining collections available');
+    checkDisbursement(rejectDisbursement(fn()=>settleCollectionInvoices($pdo,1,9,$review)),'same invoice cannot be deducted twice');
+    $open=collectionInvoiceBalances($pdo,1);$review['invoice_revision']=collectionInvoiceRevision($open);$review['invoice_id']=21;$review['expected_gross']='72.48';$review['expected_count']=count(disbursementPayments($pdo,1,'2026-09-30 23:59:59'));
+    checkDisbursement(settleCollectionInvoices($pdo,1,9,$review)===1,'second invoice can be settled separately');
+    checkDisbursement(collectionInvoiceBalances($pdo,1)===[],'all invoices clear after the second selection');
+    $balanceQuery->execute([1]);checkDisbursement((float)$balanceQuery->fetchColumn()===52.48,'separate deductions leave the correct collection balance');
     $pdo->exec("INSERT INTO platform_invoices(id,tenant_id,invoice_number,base_fee,total_due,status) VALUES(22,1,'SMALL-FIRST',10,DEFAULT,'pending'),(23,1,'TOO-BIG',100,DEFAULT,'pending')");
-    $open=collectionInvoiceBalances($pdo,1);$bulk['invoice_revision']=collectionInvoiceRevision($open);$bulk['expected_gross']='52.48';$bulk['expected_count']=count(disbursementPayments($pdo,1,'2026-09-30 23:59:59'));
-    checkDisbursement(rejectDisbursement(fn()=>settleCollectionInvoices($pdo,1,9,$bulk)),'insufficient collections block the full invoice batch');
-    checkDisbursement(count(collectionInvoiceBalances($pdo,1))===2,'insufficient batch leaves both invoices untouched');
+    $open=collectionInvoiceBalances($pdo,1);$review['invoice_revision']=collectionInvoiceRevision($open);$review['expected_gross']='52.48';$review['expected_count']=count(disbursementPayments($pdo,1,'2026-09-30 23:59:59'));$review['invoice_id']=23;
+    checkDisbursement(rejectDisbursement(fn()=>settleCollectionInvoices($pdo,1,9,$review)),'insufficient collections reject the selected invoice');
+    checkDisbursement(count(collectionInvoiceBalances($pdo,1))===2,'insufficient funds leave both invoices untouched');
     $balanceQuery->execute([1]);checkDisbursement((float)$balanceQuery->fetchColumn()===52.48,'rejected batch preserves available collections');
+    $review['invoice_id']=22;checkDisbursement(settleCollectionInvoices($pdo,1,9,$review)===1,'affordable invoice can be selected while larger invoice remains open');
     $pdo->exec("UPDATE platform_invoices SET status='cancelled' WHERE id IN (22,23)");
     $payoutRows=disbursementPayments($pdo,1,'2026-09-30 23:59:59');
-    recordDisbursement($pdo,1,9,['reference'=>'CLEAR-REMAINDER','cutoff'=>'2026-09-30 23:59:59','disbursed_at'=>'2026-09-30 23:59:59','payout_amount'=>'52.48','fees_amount'=>'0','expected_gross'=>'52.48','expected_count'=>count($payoutRows)]);
+    recordDisbursement($pdo,1,9,['reference'=>'CLEAR-REMAINDER','cutoff'=>'2026-09-30 23:59:59','disbursed_at'=>'2026-09-30 23:59:59','payout_amount'=>'42.48','fees_amount'=>'0','expected_gross'=>'42.48','expected_count'=>count($payoutRows)]);
     $pdo->exec("INSERT INTO payments(id,tenant_id,amount,collection_type,status,payment_date,created_at) VALUES(200,1,10,'platform','completed','2026-09-01','2026-09-01'),(201,1,10,'platform','completed','2026-09-02','2026-09-02')");
     $pdo->exec("INSERT INTO isp_payout_queue(id,tenant_id,payment_id,status) VALUES(200,1,200,'pending'),(201,1,201,'processing')");
     $pdo->exec("INSERT INTO platform_invoices(id,tenant_id,invoice_number,base_fee,total_due,status) VALUES(24,1,'BATCH-FIRST',10,DEFAULT,'pending'),(25,1,'BATCH-SECOND',10,DEFAULT,'pending')");
-    $open=collectionInvoiceBalances($pdo,1);$bulk['invoice_revision']=collectionInvoiceRevision($open);$bulk['expected_gross']='20';$bulk['expected_count']=2;
-    checkDisbursement(rejectDisbursement(fn()=>settleCollectionInvoices($pdo,1,9,$bulk)),'in-flight second deduction rejects the invoice batch');
-    checkDisbursement(count(collectionInvoiceBalances($pdo,1))===2 && (int)$pdo->query("SELECT COUNT(*) FROM tenant_disbursements WHERE reference IN ('COLLECTIONS-INVOICE-24','COLLECTIONS-INVOICE-25')")->fetchColumn()===0,'failed second deduction rolls back the first invoice and ledger');
+    $open=collectionInvoiceBalances($pdo,1);$review['invoice_revision']=collectionInvoiceRevision($open);$review['expected_gross']='20';$review['expected_count']=2;$review['invoice_id']=24;
+    checkDisbursement(settleCollectionInvoices($pdo,1,9,$review)===1,'invoice deductions remain individually atomic when another collection is in flight');
+    checkDisbursement(count(collectionInvoiceBalances($pdo,1))===1 && (int)$pdo->query("SELECT COUNT(*) FROM tenant_disbursements WHERE reference='COLLECTIONS-INVOICE-24'")->fetchColumn()===1,'one invoice ledger entry is recorded without settling the next invoice');
     $balanceQuery->execute([1]);checkDisbursement((float)$balanceQuery->fetchColumn()===20.0,'failed second deduction restores all collection balances');
     echo "$checks checks passed.\n";
 } finally { $pdo->exec("DROP DATABASE `$schema`"); }

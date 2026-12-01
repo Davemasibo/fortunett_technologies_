@@ -212,18 +212,8 @@ function applyPlatformPayment(
 
     // ── Reactivate if nothing is outstanding any more ────────────────────────
     try {
-        $owe = $pdo->prepare("SELECT COUNT(*) FROM platform_invoices WHERE tenant_id = ? AND status <> 'paid'");
-        $owe->execute([$tenantId]);
-        if ((int)$owe->fetchColumn() === 0) {
-            $st = $pdo->prepare("SELECT status FROM tenants WHERE id = ? LIMIT 1");
-            $st->execute([$tenantId]);
-            if (in_array($st->fetchColumn(), ['suspended', 'expired'], true)) {
-                $pdo->prepare("
-                    UPDATE tenants SET status = 'active', suspended_at = NULL, suspended_reason = NULL WHERE id = ?
-                ")->execute([$tenantId]);
-                $out['reactivated'] = true;
-            }
-        }
+        require_once __DIR__ . '/tenant_invoice_reactivation.php';
+        $out['reactivated'] = reactivateTenantAfterInvoicePayment($pdo,$tenantId);
     } catch (Throwable $e) {
         error_log('applyPlatformPayment reactivate: ' . $e->getMessage());
     }

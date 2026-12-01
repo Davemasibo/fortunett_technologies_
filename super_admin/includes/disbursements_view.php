@@ -16,7 +16,7 @@
 <?php if ($success): ?><div class="sa-alert sa-alert-success" role="status"><?= dh($success) ?></div><?php endif; ?>
 <section class="card"><div class="card-body"><h2>Settle invoices before payout</h2>
 <?php if ($invoiceOutstanding>0): ?>
-<p>Outstanding invoices: <strong>KES <?= number_format($invoiceOutstanding/100,2) ?></strong>. Choose one invoice to settle. Any remaining invoices stay outstanding and continue to block payouts.</p>
+<p>Outstanding invoices: <strong>KES <?= number_format($invoiceOutstanding/100,2) ?></strong>. Choose one invoice to settle at a time. Past-due invoices must be settled before payout; a current invoice can remain outstanding until its due date.</p>
 <div class="table-wrap"><table><thead><tr><th>Select</th><th>Invoice</th><th>Due date</th><th>Status</th><th>Unpaid balance (KES)</th></tr></thead><tbody>
 <?php $selectedInvoice=(int)($_POST['invoice_id']??0); if(!$selectedInvoice) foreach($collectionInvoices as $ci) if(($ci['status']??'')==='overdue'){$selectedInvoice=(int)$ci['id'];break;} if(!$selectedInvoice && $collectionInvoices)$selectedInvoice=(int)$collectionInvoices[0]['id']; foreach($collectionInvoices as $ci): ?><tr><td><input form="settle-invoice-form" type="radio" name="invoice_id" value="<?= (int)$ci['id'] ?>" required <?= $selectedInvoice===(int)$ci['id']?'checked':'' ?> aria-label="Select invoice <?= dh($ci['invoice_number']) ?>"></td><td><a href="billing.php?invoice=<?= (int)$ci['id'] ?>"><?= dh($ci['invoice_number']) ?></a></td><td><?= dh($ci['due_date']) ?></td><td><?= dh(ucfirst($ci['status'])) ?></td><td><?= number_format((disbursementMoney((string)$ci['total_due'])-disbursementMoney((string)($ci['amount_paid']??'0')))/100,2) ?></td></tr><?php endforeach; ?>
 </tbody></table></div>
@@ -65,7 +65,8 @@
             <div class="sa-section">
                 <p id="amount-feedback" class="sa-alert sa-alert-error" role="alert" hidden></p>
                 <label class="sa-confirm"><input type="checkbox" name="confirmed" value="1" required <?= !empty($form['confirmed']) ? 'checked' : '' ?>>I confirm that this tenant has already received the amount entered above.</label>
-                <div class="sa-form-actions"><span class="sa-subtle">The tenant will see the cash received and transaction cost.</span><button id="record-disbursement" class="sa-btn sa-btn-primary" type="submit" name="action" value="record" <?= !$schemaReady || !$rows || $invoiceOutstanding>0 ? 'disabled data-unavailable="true"' : '' ?>>Record payout <span aria-hidden="true">→</span></button></div>
+                <div class="sa-form-actions"><span class="sa-subtle">The tenant will see the cash received and transaction cost.</span><button id="record-disbursement" class="sa-btn sa-btn-primary" type="submit" name="action" value="record" <?= !$schemaReady || !$rows || $overdueOutstanding>0 ? 'disabled data-unavailable="true"' : '' ?>>Record payout <span aria-hidden="true">→</span></button></div>
+                <?php if ($overdueOutstanding>0): ?><p class="sa-subtle" role="status">Payout is on hold: settle the past-due invoice balance of KES <?= number_format($overdueOutstanding/100,2) ?> above. Current invoices that are not yet due do not block payout.</p><?php elseif (!$rows): ?><p class="sa-subtle" role="status">No collections are available through the selected date and time.</p><?php endif; ?>
             </div>
         </form>
     </section>

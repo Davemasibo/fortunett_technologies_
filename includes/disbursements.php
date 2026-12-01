@@ -1,5 +1,6 @@
 <?php
 // Ledger for confirmed transfers and explicit invoice offsets; never a money-transfer API.
+require_once __DIR__ . '/tenant_invoice_reactivation.php';
 function ensureDisbursementBalance(PDO $pdo): void
 {
     require_once __DIR__ . '/schema_guard.php';
@@ -329,11 +330,7 @@ function recordDisbursement(PDO $pdo, int $tenantId, int $actorId, array $input,
             $pdo->prepare("UPDATE platform_invoices SET status='paid', amount_paid=total_due, paid_at=?, payment_method='collections_offset',
                 transaction_ref=?, notes=CONCAT(COALESCE(notes,''), CHAR(10), ?) WHERE id=? AND tenant_id=?")
                 ->execute([$paidAt, $reference, $audit, $invoiceId, $tenantId]);
-            $open = $pdo->prepare("SELECT COUNT(*) FROM platform_invoices WHERE tenant_id=? AND status IN ('pending','overdue')");
-            $open->execute([$tenantId]);
-            if ((int)$open->fetchColumn() === 0) {
-                $pdo->prepare("UPDATE tenants SET status='active', suspended_at=NULL, suspended_reason=NULL WHERE id=? AND status='suspended'")->execute([$tenantId]);
-            }
+            reactivateTenantAfterInvoicePayment($pdo,$tenantId);
         }
         if ($ownsTransaction) $pdo->commit();
         return $id;
