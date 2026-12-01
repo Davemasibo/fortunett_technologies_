@@ -16,16 +16,16 @@
 <?php if ($success): ?><div class="sa-alert sa-alert-success" role="status"><?= dh($success) ?></div><?php endif; ?>
 <section class="card"><div class="card-body"><h2>Settle invoices before payout</h2>
 <?php if ($invoiceOutstanding>0): ?>
-<p>Outstanding invoices: <strong>KES <?= number_format($invoiceOutstanding/100,2) ?></strong>. Payouts are blocked until these invoices are settled.</p>
-<div class="table-wrap"><table><thead><tr><th>Invoice</th><th>Due date</th><th>Unpaid balance (KES)</th></tr></thead><tbody>
-<?php foreach($collectionInvoices as $ci): ?><tr><td><a href="billing.php?invoice=<?= (int)$ci['id'] ?>"><?= dh($ci['invoice_number']) ?></a></td><td><?= dh($ci['due_date']) ?></td><td><?= number_format(((float)$ci['total_due']-(float)$ci['amount_paid']),2) ?></td></tr><?php endforeach; ?>
+<p>Outstanding invoices: <strong>KES <?= number_format($invoiceOutstanding/100,2) ?></strong>. Choose one invoice to settle. Any remaining invoices stay outstanding and continue to block payouts.</p>
+<div class="table-wrap"><table><thead><tr><th>Select</th><th>Invoice</th><th>Due date</th><th>Status</th><th>Unpaid balance (KES)</th></tr></thead><tbody>
+<?php $selectedInvoice=(int)($_POST['invoice_id']??0); if(!$selectedInvoice) foreach($collectionInvoices as $ci) if(($ci['status']??'')==='overdue'){$selectedInvoice=(int)$ci['id'];break;} if(!$selectedInvoice && $collectionInvoices)$selectedInvoice=(int)$collectionInvoices[0]['id']; foreach($collectionInvoices as $ci): ?><tr><td><input form="settle-invoice-form" type="radio" name="invoice_id" value="<?= (int)$ci['id'] ?>" required <?= $selectedInvoice===(int)$ci['id']?'checked':'' ?> aria-label="Select invoice <?= dh($ci['invoice_number']) ?>"></td><td><a href="billing.php?invoice=<?= (int)$ci['id'] ?>"><?= dh($ci['invoice_number']) ?></a></td><td><?= dh($ci['due_date']) ?></td><td><?= dh(ucfirst($ci['status'])) ?></td><td><?= number_format((disbursementMoney((string)$ci['total_due'])-disbursementMoney((string)($ci['amount_paid']??'0')))/100,2) ?></td></tr><?php endforeach; ?>
 </tbody></table></div>
-<p>Collections available: KES <?= number_format($gross,2) ?>. Remaining after invoice deductions: KES <?= number_format(max(0,$gross-$invoiceOutstanding/100),2) ?>. Transaction costs are charged separately when you record the payout.</p>
-<?php if ((int)round($gross*100)<$invoiceOutstanding): ?><p role="alert">Collections are insufficient to settle all invoices. No payout can be recorded yet.</p><?php endif; ?>
-<form method="post"><input type="hidden" name="action" value="settle_invoices"><input type="hidden" name="csrf" value="<?= dh($_SESSION['disbursement_csrf']) ?>">
+<p>Collections available: KES <?= number_format($gross,2) ?>. The selected invoice is deducted by itself. Transaction costs are charged separately when you record a payout.</p>
+<?php if ((int)round($gross*100)<min(array_map(fn($i)=>disbursementMoney((string)$i['total_due'])-disbursementMoney((string)($i['amount_paid']??'0')),$collectionInvoices))): ?><p role="alert">Collections are insufficient to settle any outstanding invoice.</p><?php endif; ?>
+<form method="post" id="settle-invoice-form"><input type="hidden" name="action" value="settle_invoices"><input type="hidden" name="csrf" value="<?= dh($_SESSION['disbursement_csrf']) ?>">
 <input type="hidden" name="preview_cutoff" value="<?= dh($cutoff) ?>"><input type="hidden" name="expected_gross" value="<?= number_format($gross,2,'.','') ?>"><input type="hidden" name="expected_count" value="<?= count($rows) ?>"><input type="hidden" name="invoice_revision" value="<?= dh(collectionInvoiceRevision($collectionInvoices)) ?>">
-<label class="sa-confirm"><input type="checkbox" name="confirm_invoices" value="1" required>Deduct KES <?= number_format($invoiceOutstanding/100,2) ?> from this tenant's collections to settle the invoices listed above.</label>
-<button class="sa-btn sa-btn-primary" type="submit" <?= !$schemaReady || (int)round($gross*100)<$invoiceOutstanding?'disabled':'' ?>>Deduct invoices from collections</button></form>
+<label class="sa-confirm"><input type="checkbox" name="confirm_invoices" value="1" required>Deduct the selected invoice's unpaid balance from this tenant's collections.</label>
+<button class="sa-btn sa-btn-primary" type="submit" <?= !$schemaReady || (int)round($gross*100)<min(array_map(fn($i)=>disbursementMoney((string)$i['total_due'])-disbursementMoney((string)($i['amount_paid']??'0')),$collectionInvoices))?'disabled':'' ?>>Deduct selected invoice from collections</button></form>
 <?php elseif($schemaReady): ?><p>No outstanding invoices. The remaining collections can be paid out.</p><?php endif; ?>
 </div></section>
 <div class="sa-dsb-layout">

@@ -33,6 +33,7 @@ try {
             settleCollectionInvoices($pdo,$tenantId,(int)$_SESSION['user_id'],[
                 'cutoff'=>$_POST['preview_cutoff']??'', 'expected_gross'=>$_POST['expected_gross']??'',
                 'expected_count'=>$_POST['expected_count']??0,'invoice_revision'=>$_POST['invoice_revision']??'',
+                'invoice_id'=>$_POST['invoice_id']??0,
             ]);
             $_SESSION['collection_invoices_success']=$tenantId;
             header('Location: disbursements.php?tenant_id='.$tenantId);exit;
