@@ -1754,8 +1754,15 @@ function setupWireGuard(routerId, btn) {
                 body.innerHTML = `<div style="color:#f87171;padding:16px;background:rgba(239,68,68,.1);border-radius:8px;font-size:13px;"><i class="fas fa-exclamation-triangle" style="margin-right:6px;"></i>${d.error}</div>`;
                 return;
             }
-            // Update button to show VPN is now configured
-            if (btn) { btn.innerHTML = '<i class="fas fa-shield-alt"></i> VPN ✓'; btn.style.color='#4ade80'; }
+            // Generating commands configures the peer record; it does not prove
+            // the router has run them or completed a handshake. Keep the control
+            // neutral until the live health poll confirms the tunnel and API.
+            if (btn) {
+                btn.innerHTML = '<i class="fas fa-shield-alt"></i> VPN configured';
+                btn.style.color = '#cbd5e1';
+                btn.title = 'VPN configuration generated; waiting for a live handshake and API check.';
+            }
+            refreshRouterHealth();
             body.innerHTML = `
               <div style="background:rgba(74,222,128,.08);border:1px solid rgba(74,222,128,.2);border-radius:8px;padding:12px 14px;margin-bottom:16px;font-size:13px;color:#4ade80;">
                 <i class="fas fa-check-circle" style="margin-right:6px;"></i>
