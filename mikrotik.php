@@ -561,6 +561,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         <div><i class="fas fa-globe" style="width:14px;opacity:.65;"></i> WAN heartbeat: <span id="rsig-wan-<?php echo (int)$router['id']; ?>"><?php echo htmlspecialchars($wanCheckin); ?></span></div>
                         <div><i class="fas fa-shield-alt" style="width:14px;opacity:.65;"></i> WireGuard handshake: <span id="rsig-wg-<?php echo (int)$router['id']; ?>"><?php echo htmlspecialchars($wgHandshake); ?></span></div>
                         <div><i class="fas fa-plug" style="width:14px;opacity:.65;"></i> RouterOS API success: <span id="rsig-api-<?php echo (int)$router['id']; ?>"><?php echo htmlspecialchars($apiSuccess); ?></span></div>
+                        <button type="button" class="footer-btn" style="justify-self:start;margin-top:3px" onclick="runWireGuardDiagnostics(<?php echo (int)$router['id']; ?>,this)"><i class="fas fa-stethoscope"></i> VPN diagnostics</button>
                     </div>
                     <div class="footer-actions">
                         <!-- Primary tools -->
@@ -579,9 +580,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         <div class="footer-actions-group">
                             <button class="footer-btn" id="rbtn-wg-<?php echo $router['id']; ?>"
                                 onclick="setupWireGuard(<?php echo $router['id']; ?>, this)"
-                                title="<?php echo $router['vpn_ip'] ? 'Re-generate WireGuard config (VPN: '.$router['vpn_ip'].')' : 'Setup WireGuard VPN tunnel'; ?>"
-                                style="<?php echo $router['vpn_ip'] ? 'color:#4ade80;' : 'color:#fb923c;'; ?>">
-                                <i class="fas fa-shield-alt"></i> <?php echo $router['vpn_ip'] ? 'VPN ✓' : 'Setup VPN'; ?>
+                                title="<?php echo $router['vpn_ip'] ? 'WireGuard is configured (VPN: '.$router['vpn_ip'].'); live status is shown above' : 'Setup WireGuard VPN tunnel'; ?>"
+                                style="<?php echo $router['vpn_ip'] ? 'color:#cbd5e1;' : 'color:#fb923c;'; ?>">
+                                <i class="fas fa-shield-alt"></i> <?php echo $router['vpn_ip'] ? 'VPN configured' : 'Setup VPN'; ?>
                             </button>
                         </div>
                         <!-- Management -->
@@ -1419,6 +1420,22 @@ function updateRouterHealthSignals(id, signals) {
     else if (wg.state === 'recent' || wg.state === 'stale') wgText = wg.state + ' · ' + routerSignalAge(wg.age_seconds);
     set('wg', wgText, (wg.last_at || 'No handshake recorded') + (wg.endpoint ? ' · endpoint ' + wg.endpoint : ''));
 
+    const vpnButton = document.getElementById('rbtn-wg-' + id);
+    if (vpnButton) {
+        const api = signals.api || {};
+        let label = 'VPN not configured', color = '#fb923c';
+        if (wg.state === 'recent' && api.state === 'online') { label = 'VPN active'; color = '#4ade80'; }
+        else if (wg.state === 'recent') { label = 'VPN up · API down'; color = '#fbbf24'; }
+        else if (wg.state === 'stale') { label = 'VPN stale'; color = '#f87171'; }
+        else if (wg.state === 'unknown') { label = 'VPN status unknown'; color = '#fbbf24'; }
+        else if (wg.state === 'peer_not_loaded') { label = 'VPN peer missing'; color = '#f87171'; }
+        else if (wg.state === 'never') { label = 'VPN no handshake'; color = '#f87171'; }
+        else if (wg.state === 'not_configured') { label = 'Setup VPN'; }
+        vpnButton.innerHTML = '<i class="fas fa-shield-alt"></i> ' + label;
+        vpnButton.style.color = color;
+        vpnButton.title = 'Live WireGuard: ' + (wg.state || 'unknown') + '; RouterOS API: ' + (api.state || 'unknown') + '. Open VPN diagnostics for details.';
+    }
+
     const api = signals.api || {};
     const lastApi = routerSignalAge(api.last_success_age_seconds);
     let apiText;
@@ -1434,6 +1451,38 @@ function updateRouterHealthSignals(id, signals) {
     const apiSummary = api.state === 'online' ? 'API available'
         : (api.tcp_reachable ? 'API login failed' : 'API unreachable');
     set('summary', 'WAN ' + (wan.state || 'unknown') + ' · VPN handshake ' + wgSummary + ' · ' + apiSummary);
+}
+
+async function runWireGuardDiagnostics(routerId, button) {
+    let modal = document.getElementById('wireguardDiagnosticsModal');
+    if (!modal) {
+        modal = document.createElement('div');
+        modal.id = 'wireguardDiagnosticsModal';
+        modal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.76);z-index:2300;display:flex;align-items:center;justify-content:center;padding:16px';
+        modal.innerHTML = '<section role="dialog" aria-modal="true" aria-labelledby="wgDiagTitle" style="background:#171717;color:#e5e7eb;padding:22px;border-radius:12px;width:min(680px,96vw);max-height:82vh;overflow:auto;border:1px solid rgba(255,255,255,.12)"><button type="button" aria-label="Close diagnostics" style="float:right;background:none;border:0;color:#cbd5e1;font-size:20px;cursor:pointer" onclick="document.getElementById(\'wireguardDiagnosticsModal\').remove()">×</button><h3 id="wgDiagTitle" style="margin:0 0 14px">VPN diagnostics</h3><div id="wgDiagContent" role="status">Checking the WireGuard path…</div></section>';
+        modal.addEventListener('click', event => { if (event.target === modal) modal.remove(); });
+        document.body.appendChild(modal);
+    }
+    const content = document.getElementById('wgDiagContent');
+    content.textContent = 'Checking the VPS peer, handshake, and RouterOS API…';
+    if (button) button.disabled = true;
+    try {
+        const body = new FormData();
+        body.append('router_id', String(routerId));
+        const response = await fetch('api/routers/wireguard_status.php', { method: 'POST', body, cache: 'no-store' });
+        const data = await response.json();
+        if (!data.success) throw new Error(data.error || 'Diagnostics request failed');
+        const checks = (data.checks || []).map(check => {
+            const color = check.level === 'ok' ? '#4ade80' : (check.level === 'fail' ? '#f87171' : '#fbbf24');
+            return '<li style="margin:8px 0"><strong style="color:' + color + '">[' + escapeHtml(check.level.toUpperCase()) + '] ' + escapeHtml(check.label) + '</strong><br><span style="color:#cbd5e1">' + escapeHtml(check.detail) + '</span></li>';
+        }).join('');
+        const levelColor = data.verdict?.level === 'ok' ? '#4ade80' : (data.verdict?.level === 'fail' ? '#f87171' : '#fbbf24');
+        content.innerHTML = '<p style="color:' + levelColor + '"><strong>' + escapeHtml(data.verdict?.title || 'Diagnostics complete') + '</strong><br>' + escapeHtml(data.verdict?.message || '') + '</p><ul style="padding-left:20px">' + checks + '</ul>';
+    } catch (error) {
+        content.textContent = 'Could not load VPN diagnostics: ' + error.message;
+    } finally {
+        if (button) button.disabled = false;
+    }
 }
 
 function updateRouterCard(id, data) {
