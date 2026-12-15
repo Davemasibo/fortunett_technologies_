@@ -209,9 +209,18 @@ class WireGuardManager
      */
     public static function peerPersisted(string $publicKey): bool
     {
+        return self::peerPersistenceStatus($publicKey) === 'present';
+    }
+
+    /** Distinguish a missing peer from a config that PHP cannot inspect. */
+    public static function peerPersistenceStatus(string $publicKey): string
+    {
         $confPath = '/etc/wireguard/' . self::WG_INTERFACE . '.conf';
-        if (!is_readable($confPath)) return false;
-        return strpos((string)file_get_contents($confPath), $publicKey) !== false;
+        if (!is_file($confPath)) return 'missing_file';
+        if (!is_readable($confPath)) return 'unreadable';
+        $contents = file_get_contents($confPath);
+        if ($contents === false) return 'unreadable';
+        return strpos($contents, $publicKey) !== false ? 'present' : 'missing_peer';
     }
 
     /**

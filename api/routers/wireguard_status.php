@@ -148,13 +148,20 @@ if ($routerPub && $vpsKeyLive) {
         $add('Peer loaded on wg0', 'ok', 'allowed-ips ' . $peer['allowed_ips']
             . ($peer['endpoint'] ? ' · last seen from ' . $peer['endpoint'] : ' · no endpoint yet'));
 
-        $persisted = WireGuardManager::peerPersisted($routerPub);
-        $add('Peer persisted to wg0.conf', $persisted ? 'ok' : 'fail',
-            $persisted
-                ? 'Present — survives a VPS reboot.'
-                : 'Missing from /etc/wireguard/wg0.conf. The tunnel works now but disappears on the next VPS reboot, '
-                . 'which is exactly how a fleet "falls behind" all at once.');
-        if (!$persisted) $fail('The peer is only in memory and will be lost on reboot.');
+        $persistence = WireGuardManager::peerPersistenceStatus($routerPub);
+        if ($persistence === 'present') {
+            $add('Peer persisted to wg0.conf', 'ok', 'Present — survives a VPS reboot.');
+        } elseif ($persistence === 'unreadable') {
+            $add('Peer persisted to wg0.conf', 'warn',
+                'PHP cannot read /etc/wireguard/wg0.conf, so it cannot verify whether this peer is persisted. '
+                . 'Check the public key in that file as root; do not treat this result as proof the peer is missing.');
+        } else {
+            $add('Peer persisted to wg0.conf', 'fail',
+                $persistence === 'missing_file'
+                    ? '/etc/wireguard/wg0.conf does not exist; this interface may have been started outside wg-quick.'
+                    : 'This public key is absent from /etc/wireguard/wg0.conf. The running peer will not survive a VPS reboot.');
+            $fail('The peer is not persisted in the wg0 configuration file.');
+        }
 
         $out['handshake_age'] = $peer['handshake_age'];
         if ($healthStorageReady && (int)$peer['handshake'] > 0) {
