@@ -78,6 +78,19 @@ class WireGuardManager
     public static function addPeer(string $publicKey, string $vpnIp): void
     {
         $allowed = $vpnIp . '/32';
+        $confPath = '/etc/wireguard/' . self::WG_INTERFACE . '.conf';
+        if (!is_readable($confPath)) {
+            throw new \RuntimeException('Cannot read ' . $confPath . '; refusing to add a runtime-only WireGuard peer.');
+        }
+        $existing = file_get_contents($confPath);
+        if ($existing === false) {
+            throw new \RuntimeException('Failed reading ' . $confPath . '; refusing to add a runtime-only WireGuard peer.');
+        }
+        $needsPersist = strpos($existing, $publicKey) === false;
+        if ($needsPersist && !is_writable($confPath)) {
+            throw new \RuntimeException('WireGuard peer is not persisted: PHP cannot write ' . $confPath . '. Fix its deployment permissions, then retry setup.');
+        }
+
         // WireGuard silently takes an AllowedIPs route away from its existing
         // peer when a different key is assigned the same address. Generating a
         // setup script must not disconnect the router before it runs that script.
@@ -92,13 +105,14 @@ class WireGuardManager
         $out = shell_exec($cmd);
         if ($out) error_log('[WireGuard] addPeer: ' . trim($out));
 
-        // Persist — write peer block directly to config file so it survives reboot
-        $peerConf = "\n[Peer]\n# added by Fortunett\nPublicKey = $publicKey\nAllowedIPs = $allowed\nPersistentKeepalive = 25\n";
-        $confPath = '/etc/wireguard/' . self::WG_INTERFACE . '.conf';
-        // Only append if not already present
-        $existing = file_get_contents($confPath) ?: '';
-        if (strpos($existing, $publicKey) === false) {
-            file_put_contents($confPath, $peerConf, FILE_APPEND | LOCK_EX);
+        // Persist the peer so it survives reboot. Never report setup success if
+        // the kernel accepted the peer but the config write silently failed.
+        if ($needsPersist) {
+            $peerConf = "\n[Peer]\n# added by Fortunett\nPublicKey = $publicKey\nAllowedIPs = $allowed\nPersistentKeepalive = 25\n";
+            $written = file_put_contents($confPath, $peerConf, FILE_APPEND | LOCK_EX);
+            if ($written !== strlen($peerConf) || !self::peerPersisted($publicKey)) {
+                throw new \RuntimeException('WireGuard peer was added to running wg0 but could not be verified in ' . $confPath . '. Repair the config file before rebooting the VPS.');
+            }
         }
     }
 
