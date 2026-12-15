@@ -151,6 +151,10 @@ if ($routerPub && $vpsKeyLive) {
         $persistence = WireGuardManager::peerPersistenceStatus($routerPub);
         if ($persistence === 'present') {
             $add('Peer persisted to wg0.conf', 'ok', 'Present — survives a VPS reboot.');
+        } elseif ($persistence === 'inaccessible') {
+            $add('Peer persisted to wg0.conf', 'warn',
+                'PHP cannot traverse /etc/wireguard, so it cannot determine whether this peer is persisted. '
+                . 'The root-only config may still exist; verify the public key as root.');
         } elseif ($persistence === 'unreadable') {
             $add('Peer persisted to wg0.conf', 'warn',
                 'PHP cannot read /etc/wireguard/wg0.conf, so it cannot verify whether this peer is persisted. '

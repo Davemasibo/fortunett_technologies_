@@ -216,6 +216,10 @@ class WireGuardManager
     public static function peerPersistenceStatus(string $publicKey): string
     {
         $confPath = '/etc/wireguard/' . self::WG_INTERFACE . '.conf';
+        // Without execute permission on the directory, PHP's is_file() reports
+        // false even when the root-owned config exists. Do not mislabel that as
+        // a missing peer or file.
+        if (!is_executable(dirname($confPath))) return 'inaccessible';
         if (!is_file($confPath)) return 'missing_file';
         if (!is_readable($confPath)) return 'unreadable';
         $contents = file_get_contents($confPath);
